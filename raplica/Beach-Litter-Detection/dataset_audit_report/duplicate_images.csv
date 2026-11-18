@@ -1,0 +1,5 @@
+﻿duplicate_type,hamming_distance,split_a,image_a,split_b,image_b
+near_phash_candidate,6,train,data/train/images/batch_6_000029.JPG,train,data/train/images/batch_6_000097.JPG
+near_phash_candidate,0,train,data/train/images/batch_6_000047.JPG,valid,data/valid/images/batch_6_000019.JPG
+near_phash_candidate,2,train,data/train/images/batch_6_000100.JPG,valid,data/valid/images/batch_6_000069.JPG
+near_phash_candidate,0,train,data/train/images/batch_7_000000.JPG,train,data/train/images/batch_8_000005.jpg

@@ -1,0 +1,23 @@
+Beach-Litter-Detection split leakage and duplicate-candidate report
+======================================================================
+Images scanned: 1500 total; per split: train=1050, valid=300, test=150
+Exact SHA-256 duplicate pairs: 0 (byte-identical files).
+Near-duplicate candidates: 4 (64-bit perceptual hash Hamming distance <= 6; candidates require visual confirmation).
+
+Cross-split exact duplicate pairs:
+Count: 0
+
+Cross-split near-duplicate candidates (Hamming <= 6):
+Count: 2
+  d=0 | train | data/train/images/batch_6_000047.JPG  <->  valid | data/valid/images/batch_6_000019.JPG
+  d=2 | train | data/train/images/batch_6_000100.JPG  <->  valid | data/valid/images/batch_6_000069.JPG
+
+Visual spot-check:
+- The d=0 pair visibly shows the same scene/frame. Both labels contain two class-0 boxes with closely matching normalized coordinates; treat this as cross-split leakage.
+- The d=2 pair shows a closely related litter scene from different framing. Both labels contain two class-0 boxes; verify source provenance and keep images from the same capture/scene together in one split.
+
+Interpretation:
+- Exact matches across splits are confirmed file-content leakage and should be investigated before model evaluation.
+- Perceptual-hash matches can be false positives (similar beach scenes) or recompressed/resized copies; inspect each pair visually before moving or excluding data.
+- Same-split pairs are also included in duplicate_images.csv but are not cross-split leakage.
+- Perceptual hash: grayscale image resized to 32x32, 8x8 low-frequency DCT bits, median threshold; distance threshold <= 6.

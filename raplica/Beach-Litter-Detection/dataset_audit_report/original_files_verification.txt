@@ -1,0 +1,11 @@
+Original project files unchanged verification
+============================================
+Existing file count before audit: 35117
+Existing file count after audit (report folder excluded): 35117
+Existing bytes before: 7814322286
+Existing bytes after: 7814322286
+Unreadable files before: 0
+Unreadable files after: 0
+Changed/missing original files: 0
+Files unexpectedly appearing outside the report folder: 0
+STATUS: PASS - all original project file size, modification time, and SHA-256 values match
