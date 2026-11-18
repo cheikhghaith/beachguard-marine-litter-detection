@@ -103,7 +103,7 @@ The model was trained and evaluated on **1,500 real-world litter images** contai
 
 ### Step 1: Open PowerShell and enter the project folder
 ```powershell
-cd c:\Users\chikh\OneDrive\Desktop\dev\raplica\Beach-Litter-Detection
+cd "c:\Users\chikh\OneDrive\Desktop\Computer Vision\raplica\Beach-Litter-Detection"
 ```
 
 ### Step 2: Launch the Interactive Menu

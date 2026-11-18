@@ -165,6 +165,33 @@ def run_prediction():
     input("\nPress [Enter] to return to the main menu...")
 
 
+def run_video_detection():
+    print("\n" + "=" * 60)
+    print("🎞️ VIDEO LITTER DETECTION")
+    print("=" * 60)
+
+    video = input("Enter video path (MP4, AVI, or MOV): ").strip()
+    if not video:
+        input("\nNo video path entered. Press [Enter] to return...")
+        return
+
+    conf = input("Enter confidence threshold (0.1 - 0.9) [default: 0.25]: ").strip() or "0.25"
+    output_dir = input("Enter output directory [default: results/videos]: ").strip() or "results/videos"
+    cmd = [
+        sys.executable,
+        "predict.py",
+        "--video",
+        video,
+        "--conf",
+        conf,
+        "--video-output-dir",
+        output_dir,
+    ]
+    print(f"\nRunning command: {' '.join(cmd)}\n")
+    subprocess.run(cmd)
+    input("\nPress [Enter] to return to the main menu...")
+
+
 def view_demo_summary():
     print("\n" + "=" * 70)
     print("🎓 UNIVERSITY PRESENTATION GUIDE - HOW TO EXPLAIN THIS PROJECT")
@@ -212,11 +239,12 @@ def main():
         print("  [3] Train Deep Learning Model (train.py)")
         print("  [4] Evaluate Model on Unseen Test Set (evaluate.py)")
         print("  [5] Detect Litter on an Image (predict.py)")
-        print("  [6] View University Presentation Guide")
+        print("  [6] Video detection")
+        print("  [7] View University Presentation Guide")
         print("  [0] Exit")
         print("-" * 70)
 
-        choice = input("Enter your choice (0-6): ").strip()
+        choice = input("Enter your choice (0-7): ").strip()
 
         if choice == "1":
             check_system()
@@ -229,6 +257,8 @@ def main():
         elif choice == "5":
             run_prediction()
         elif choice == "6":
+            run_video_detection()
+        elif choice == "7":
             view_demo_summary()
         elif choice == "0":
             print("\nExiting Beach Litter Detection system. Goodbye!\n")

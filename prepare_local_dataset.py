@@ -22,10 +22,18 @@ if sys.platform == "win32":
 
 
 def convert_local_dataset(
-    source_dir=r"C:\Users\chikh\OneDrive\Desktop\computer vision\beach-litter-detection\datasets\raw\taco\data",
-    output_dir=r"c:\Users\chikh\OneDrive\Desktop\dev\raplica\Beach-Litter-Detection\data",
-    yaml_path=r"c:\Users\chikh\OneDrive\Desktop\dev\raplica\Beach-Litter-Detection\dataset.yaml"
+    source_dir=None,
+    output_dir=None,
+    yaml_path=None
 ):
+    base_dir = Path(__file__).resolve().parent
+    if output_dir is None:
+        output_dir = base_dir / "data"
+    if yaml_path is None:
+        yaml_path = base_dir / "dataset.yaml"
+    if source_dir is None:
+        source_dir = Path(r"C:\Users\chikh\OneDrive\Desktop\computer vision\beach-litter-detection\datasets\raw\taco\data")
+
     source_p = Path(source_dir)
     ann_file = source_p / "annotations.json"
 
@@ -172,9 +180,8 @@ def convert_local_dataset(
 
                     lf.write(f"{target_cls} {x_center:.6f} {y_center:.6f} {norm_w:.6f} {norm_h:.6f}\n")
 
-    # Update dataset.yaml
     yaml_content = f"""# Ultralytics YOLO Dataset Configuration for Beach & Marine Litter Detection
-path: {out_p.resolve()}
+path: data
 train: train/images
 val: valid/images
 test: test/images

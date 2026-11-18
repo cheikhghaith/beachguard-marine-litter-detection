@@ -1,6 +1,9 @@
 .venv/
 venv/
 env/
+.env
+.env.*
+!.env.example
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
@@ -8,10 +11,15 @@ __pycache__/
 data/
 runs/
 results/
+results/videos/
+results/web_videos/
 *.pt
 *.pth
 *.onnx
 *.engine
+*.mp4
+!demo_videos/original/*.mp4
+!demo_videos/processed/*.mp4
 
 *.log
 .DS_Store

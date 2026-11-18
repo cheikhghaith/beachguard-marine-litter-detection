@@ -1,5 +1,5 @@
 # Ultralytics YOLO Dataset Configuration for Beach & Marine Litter Detection
-path: C:\Users\chikh\OneDrive\Desktop\dev\raplica\Beach-Litter-Detection\data
+path: data
 train: train/images
 val: valid/images
 test: test/images

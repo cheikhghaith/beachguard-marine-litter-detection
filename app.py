@@ -8,6 +8,7 @@ import os
 import sys
 import json
 import time
+import tempfile
 import uuid
 import shutil
 from datetime import datetime
@@ -18,6 +19,8 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 import streamlit as st
+
+from predict import process_video
 
 # Ensure UTF-8 on Windows
 if sys.platform == "win32":
@@ -40,10 +43,15 @@ RESULTS_DIR = BASE_DIR / "results"
 EVAL_DIR = RESULTS_DIR / "evaluation" / "benchmark"
 TRAIN_DIR = RESULTS_DIR / "training"
 WEB_PRED_DIR = RESULTS_DIR / "web_predictions"
+WEB_VIDEO_DIR = RESULTS_DIR / "web_videos"
+DEMO_VIDEO_DIR = BASE_DIR / "demo_videos"
+DEMO_ORIGINAL_DIR = DEMO_VIDEO_DIR / "original"
+DEMO_PROCESSED_DIR = DEMO_VIDEO_DIR / "processed"
 HISTORY_FILE = WEB_PRED_DIR / "history.json"
 
 # Ensure web predictions directory exists
 WEB_PRED_DIR.mkdir(parents=True, exist_ok=True)
+WEB_VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 
 # Actual 7 Classes from dataset.yaml
 CLASS_NAMES = [
@@ -510,7 +518,7 @@ def render_dashboard():
 # -----------------------------------------------------------------------------
 # PAGE 2: Detect Litter
 # -----------------------------------------------------------------------------
-def render_detect_litter():
+def render_image_detection():
     st.markdown(
         """
         <div style="margin-bottom:1.5rem;">
@@ -769,6 +777,133 @@ def render_detect_litter():
                         st.dataframe(df_display, use_container_width=True, hide_index=True)
 
 
+def render_video_detection():
+    st.markdown("### 🎞️ Video Detection")
+    st.caption(
+        "Upload an MP4, AVI, or MOV video. Each frame is analyzed with the trained "
+        "model and the annotated result is saved as a browser-compatible H.264 MP4."
+    )
+
+    if not DEFAULT_WEIGHTS.is_file():
+        st.error(f"Model weights not found at `{DEFAULT_WEIGHTS}`.")
+        return
+
+    model, device_str = load_trained_model(str(DEFAULT_WEIGHTS))
+    if model is None:
+        st.error(f"Failed to load YOLO model: {device_str}")
+        return
+
+    col_upload, col_settings = st.columns([2, 1])
+    with col_upload:
+        uploaded_video = st.file_uploader(
+            "Upload a video",
+            type=["mp4", "avi", "mov"],
+            help="Supported formats: MP4, AVI, and MOV.",
+            key="video_detection_upload",
+        )
+    with col_settings:
+        confidence = st.slider(
+            "Confidence Threshold",
+            min_value=0.05,
+            max_value=0.95,
+            value=0.25,
+            step=0.05,
+            key="video_confidence_threshold",
+        )
+        st.caption(f"Detection confidence: **{confidence:.2f}** • {device_str}")
+
+    if uploaded_video is None:
+        return
+
+    if st.button("🚀 Run Video Detection", type="primary", key="run_video_detection"):
+        progress = st.progress(0.0, text="Preparing video...")
+        temporary_upload = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix=f"{Path(uploaded_video.name).stem}_",
+                suffix=Path(uploaded_video.name).suffix,
+                delete=False,
+            ) as temp_file:
+                temp_file.write(uploaded_video.getbuffer())
+                temporary_upload = Path(temp_file.name)
+
+            def update_progress(current_frame, total_frames):
+                fraction = min(current_frame / total_frames, 1.0) if total_frames else 0.0
+                total_text = str(total_frames) if total_frames else "unknown"
+                progress.progress(
+                    fraction,
+                    text=f"Processing frame {current_frame} of {total_text}...",
+                )
+
+            output_path, summary = process_video(
+                str(temporary_upload),
+                output_dir=str(WEB_VIDEO_DIR),
+                weights_path=str(DEFAULT_WEIGHTS),
+                confidence=confidence,
+                model=model,
+                progress_callback=update_progress,
+            )
+            progress.progress(1.0, text="Video detection complete.")
+            st.session_state["latest_video_result"] = {
+                "source_name": uploaded_video.name,
+                "source_size": uploaded_video.size,
+                "confidence": confidence,
+                "output_path": str(output_path),
+                "summary": summary,
+            }
+        except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+            st.error(f"Video detection failed: {exc}")
+        finally:
+            if temporary_upload is not None:
+                temporary_upload.unlink(missing_ok=True)
+
+    video_result = st.session_state.get("latest_video_result")
+    if (
+        not video_result
+        or video_result["source_name"] != uploaded_video.name
+        or video_result["source_size"] != uploaded_video.size
+        or video_result["confidence"] != confidence
+    ):
+        return
+
+    output_path = Path(video_result["output_path"])
+    if not output_path.is_file():
+        st.error(f"Processed video is missing: {output_path}")
+        return
+
+    st.markdown("---")
+    st.markdown("#### 🎬 Annotated Video")
+    video_bytes = output_path.read_bytes()
+    st.video(video_bytes, format="video/mp4")
+    st.download_button(
+        "⬇️ Download H.264 MP4",
+        data=video_bytes,
+        file_name=output_path.name,
+        mime="video/mp4",
+        key="download_detected_video",
+    )
+
+    summary = video_result["summary"]
+    st.markdown(f"**Frames processed:** {summary['frames_processed']}")
+    st.markdown(f"**Total detections:** {summary['total_detections']}")
+    if summary["detections_per_class"]:
+        class_rows = [
+            {"Class": name.replace("_", " ").title(), "Detections": count}
+            for name, count in sorted(summary["detections_per_class"].items())
+        ]
+        st.dataframe(pd.DataFrame(class_rows), use_container_width=True, hide_index=True)
+    else:
+        st.info("No litter was detected in this video.")
+
+
+def render_detect_litter():
+    image_tab, video_tab = st.tabs(["Image detection", "Video detection"])
+    with image_tab:
+        render_image_detection()
+    with video_tab:
+        render_video_detection()
+
+
 # -----------------------------------------------------------------------------
 # PAGE 3: Detection History
 # -----------------------------------------------------------------------------
@@ -938,41 +1073,84 @@ def render_evaluation():
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # Per-Class Breakdown Table & Chart
-    st.markdown("### 📊 Per-Category Test Set Benchmark")
+    # Per-class metrics and test-set support
     per_class = eval_data.get("per_class", {})
     if per_class:
+        test_labels_dir = BASE_DIR / "data" / "test" / "labels"
+        class_support = {name: 0 for name in CLASS_NAMES}
+        if test_labels_dir.is_dir():
+            for label_path in test_labels_dir.glob("*.txt"):
+                with label_path.open("r", encoding="utf-8") as label_file:
+                    for line in label_file:
+                        fields = line.split()
+                        if fields:
+                            class_id = int(fields[0])
+                            if 0 <= class_id < len(CLASS_NAMES):
+                                class_support[CLASS_NAMES[class_id]] += 1
+
         df_rows = []
         for cls_name, vals in per_class.items():
             df_rows.append(
                 {
                     "Category": cls_name.replace("_", " ").title(),
-                    "Precision": f"{vals.get('precision', 0.0)*100:.1f}%",
-                    "Recall": f"{vals.get('recall', 0.0)*100:.1f}%",
-                    "mAP@50": f"{vals.get('mAP_50', 0.0)*100:.1f}%",
-                    "mAP@50–95": f"{vals.get('mAP_50_95', 0.0)*100:.1f}%",
-                    "raw_map50": vals.get("mAP_50", 0.0) * 100,
+                    "Test instances": class_support.get(cls_name),
+                    "Precision": f"{vals['precision'] * 100:.1f}%",
+                    "Recall": f"{vals['recall'] * 100:.1f}%",
+                    "mAP@50": f"{vals['mAP_50'] * 100:.1f}%",
                 }
             )
 
         df_classes = pd.DataFrame(df_rows)
+        st.markdown("### 📊 Per-Class Test Metrics")
+        st.dataframe(
+            df_classes[
+                ["Category", "Test instances", "Precision", "Recall", "mAP@50"]
+            ],
+            width="stretch",
+            hide_index=True,
+        )
 
-        col_tbl, col_chart = st.columns([1, 1])
-        with col_tbl:
-            st.dataframe(
-                df_classes[
-                    ["Category", "Precision", "Recall", "mAP@50", "mAP@50–95"]
-                ],
-                use_container_width=True,
-                hide_index=True,
+        weakest_classes = sorted(
+            per_class.items(),
+            key=lambda item: item[1]["mAP_50"],
+        )[:3]
+        weakest_summary = "; ".join(
+            (
+                f"{name.replace('_', ' ')} "
+                f"(P {vals['precision'] * 100:.1f}%, "
+                f"R {vals['recall'] * 100:.1f}%, "
+                f"mAP@50 {vals['mAP_50'] * 100:.1f}%)"
             )
-
-        with col_chart:
-            # Simple bar chart of mAP@50
-            chart_data = df_classes[["Category", "raw_map50"]].rename(
-                columns={"raw_map50": "mAP@50 (%)"}
+            for name, vals in weakest_classes
+        )
+        low_support = [
+            f"{name.replace('_', ' ')} ({count})"
+            for name, count in class_support.items()
+            if count < 10
+        ]
+        support_summary = (
+            ", ".join(low_support)
+            if test_labels_dir.is_dir() and low_support
+            else (
+                "Test-label counts are unavailable."
+                if not test_labels_dir.is_dir()
+                else "No classes have fewer than 10 test instances."
             )
-            st.bar_chart(chart_data.set_index("Category"))
+        )
+        st.markdown(
+            f"""
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-left:4px solid #00a896; border-radius:12px; padding:1.2rem; margin-top:1rem;">
+                <h4 style="margin:0 0 0.6rem 0; color:#0f4c81;">🔎 Key Findings and Limitations</h4>
+                <ul style="margin:0; padding-left:1.2rem; color:#334155; line-height:1.7;">
+                    <li><b>Weakest classes:</b> {weakest_summary}.</li>
+                    <li><b>Background false detections:</b> The raw confusion matrix shows litter predicted on background, particularly for <code>other_litter</code>.</li>
+                    <li><b>Few test examples:</b> {support_summary}; limited examples make these classes harder to evaluate reliably.</li>
+                    <li><b>Future improvements:</b> Add training examples for weak classes and tune the confidence threshold to balance precision and recall.</li>
+                </ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     st.markdown("---")
 
@@ -987,102 +1165,71 @@ def render_evaluation():
         ]
     )
 
+    def show_evaluation_plot(filename, caption, plot_dir=EVAL_DIR):
+        plot_path = plot_dir / filename
+        if plot_path.is_file():
+            st.image(
+                str(plot_path),
+                caption=f"{caption} Click the image to enlarge.",
+                width="stretch",
+            )
+        else:
+            st.info(f"Plot not found: `{plot_path.name}`.")
+
     with tab1:
-        c1, c2 = st.columns(2)
-        with c1:
-            cm_norm = EVAL_DIR / "confusion_matrix_normalized.png"
-            if cm_norm.is_file():
-                st.image(
-                    str(cm_norm),
-                    caption="Normalized Confusion Matrix (Test Split)",
-                    use_container_width=True,
-                )
-        with c2:
-            cm_raw = EVAL_DIR / "confusion_matrix.png"
-            if cm_raw.is_file():
-                st.image(
-                    str(cm_raw),
-                    caption="Raw Counts Confusion Matrix (Test Split)",
-                    use_container_width=True,
-                )
+        show_evaluation_plot(
+            "confusion_matrix_normalized.png",
+            "Normalized (percentages): rows are predictions and columns are true classes; the diagonal shows correct matches.",
+        )
+        show_evaluation_plot(
+            "confusion_matrix.png",
+            "Raw counts: rows are predictions and columns are true classes; off-diagonal and background cells show errors.",
+        )
 
     with tab2:
-        c1, c2 = st.columns(2)
-        with c1:
-            pr_curve = EVAL_DIR / "BoxPR_curve.png"
-            if pr_curve.is_file():
-                st.image(
-                    str(pr_curve),
-                    caption="Precision-Recall Curve (mAP@50 = 0.242)",
-                    use_container_width=True,
-                )
-        with c2:
-            f1_curve = EVAL_DIR / "BoxF1_curve.png"
-            if f1_curve.is_file():
-                st.image(
-                    str(f1_curve),
-                    caption="F1-Confidence Curve across all classes",
-                    use_container_width=True,
-                )
+        show_evaluation_plot(
+            "BoxPR_curve.png",
+            f"Precision–Recall: curves closer to the top-right indicate better performance; overall mAP@50 is {map50 * 100:.2f}%.",
+        )
+        show_evaluation_plot(
+            "BoxF1_curve.png",
+            "F1–Confidence: the peak marks a confidence threshold that best balances precision and recall.",
+        )
+        show_evaluation_plot(
+            "BoxP_curve.png",
+            "Precision–Confidence: shows how often predictions are correct as the confidence threshold changes.",
+        )
+        show_evaluation_plot(
+            "BoxR_curve.png",
+            "Recall–Confidence: shows how the share of detected true objects changes as the confidence threshold changes.",
+        )
 
     with tab3:
         st.markdown(
             """
-            Comparison between true human-annotated bounding boxes and YOLO predictions on test batch 0:
+            Compare the same test batch to spot missed objects, incorrect classes, and box-localization errors.
             """
         )
-        c1, c2 = st.columns(2)
-        with c1:
-            val_labels = EVAL_DIR / "val_batch0_labels.jpg"
-            if val_labels.is_file():
-                st.image(
-                    str(val_labels),
-                    caption="Ground Truth Human Annotations",
-                    use_container_width=True,
-                )
-        with c2:
-            val_preds = EVAL_DIR / "val_batch0_pred.jpg"
-            if val_preds.is_file():
-                st.image(
-                    str(val_preds),
-                    caption="YOLOv8 Model Predictions",
-                    use_container_width=True,
-                )
+        show_evaluation_plot(
+            "val_batch0_labels.jpg",
+            "Ground truth: human-annotated object boxes and class labels for test batch 0.",
+        )
+        show_evaluation_plot(
+            "val_batch0_pred.jpg",
+            "Predictions: compare the model's boxes and labels with the ground truth above.",
+        )
 
     with tab4:
-        train_results = TRAIN_DIR / "results.png"
-        if train_results.is_file():
-            st.image(
-                str(train_results),
-                caption="25-Epoch Training Loss & Metric Progression (Box Loss, Class Loss, DFL Loss)",
-                use_container_width=True,
-            )
-        else:
-            st.info("Training results plot not found in `results/training/`.")
-
-    st.markdown("---")
-
-    # University Defense Explanation
-    st.markdown(
-        """
-        <div style="background:#f8fafc; border-left:4px solid #0f4c81; border-radius:8px; padding:1.2rem; margin-top:1rem;">
-            <h4 style="margin:0 0 0.5rem 0; color:#0f4c81;">🎓 How to Explain These Results to Your Professor:</h4>
-            <ol style="margin:0; padding-left:1.2rem; font-size:0.92rem; color:#334155;">
-                <li><b>Independent Test Split:</b> The 150 test images were strictly held out and never seen during training or validation, ensuring unbiased academic rigor.</li>
-                <li><b>Bottle & Can Superiority:</b> Rigid cylinders (bottles, cans) achieve up to 59.2% recall because their contours remain consistent even when half-buried in sand.</li>
-                <li><b>Challenging Flexible Plastics:</b> Transparent film and torn bags present high intra-class variance and color blending with coastal sand.</li>
-                <li><b>Real-Time Efficiency:</b> An inference latency of only 6.5 ms enables real-time deployment on drones or shoreline cleanup rovers at ~60–150 FPS.</li>
-            </ol>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
+        show_evaluation_plot(
+            "results.png",
+            "Training history: decreasing losses and improving validation metrics suggest learning; widening gaps can indicate overfitting.",
+            TRAIN_DIR,
+        )
 
 # -----------------------------------------------------------------------------
 # PAGE 5: About the Project
 # -----------------------------------------------------------------------------
-def render_about():
+def _render_about_content():
     st.markdown(
         """
         <div style="margin-bottom:1.5rem;">
@@ -1176,6 +1323,64 @@ def render_about():
             * **Temporal Tracking (ByteTRACK):** Prevent double-counting of debris across continuous video frames during beach surveys.
             """
         )
+
+
+def render_demo_videos():
+    st.markdown("### 🎬 Beach Litter Detection Demos")
+    st.markdown(
+        "Compare each short beach clip with the same footage annotated by the trained YOLO model."
+    )
+
+    demo_descriptions = {
+        "shoreline-litter": (
+            "Littered shoreline",
+            "A wide beach view with scattered shoreline debris and litter.",
+        ),
+        "floating-bottle": (
+            "Bottle in coastal water",
+            "A close view of a discarded bottle in shallow coastal water.",
+        ),
+        "polluted-beach": (
+            "Heavily littered beach",
+            "A beach scene with visible debris across the sand.",
+        ),
+    }
+
+    processed_videos = sorted(DEMO_PROCESSED_DIR.glob("*_detected.mp4"))
+    if not processed_videos:
+        st.info(
+            "No processed demo clips are available yet. Add 10–20 second beach footage "
+            "(MP4, AVI, or MOV) to `demo_videos/` and process it to create a demo."
+        )
+        return
+
+    for processed_path in processed_videos:
+        demo_name = processed_path.stem.removesuffix("_detected")
+        title, description = demo_descriptions.get(
+            demo_name,
+            (demo_name.replace("-", " ").title(), "Beach footage processed by the litter detector."),
+        )
+        st.markdown(f"#### {title}")
+        st.caption(description)
+        original_path = DEMO_ORIGINAL_DIR / f"{demo_name}.mp4"
+        original_col, detected_col = st.columns(2)
+        with original_col:
+            st.markdown("**Original video**")
+            if original_path.is_file():
+                st.video(original_path.read_bytes(), format="video/mp4")
+            else:
+                st.info("The original demo clip is not available in `demo_videos/original/`.")
+        with detected_col:
+            st.markdown("**YOLO detections**")
+            st.video(processed_path.read_bytes(), format="video/mp4")
+
+
+def render_about():
+    about_tab, demos_tab = st.tabs(["About the Project", "Demo Videos"])
+    with about_tab:
+        _render_about_content()
+    with demos_tab:
+        render_demo_videos()
 
 
 # -----------------------------------------------------------------------------
